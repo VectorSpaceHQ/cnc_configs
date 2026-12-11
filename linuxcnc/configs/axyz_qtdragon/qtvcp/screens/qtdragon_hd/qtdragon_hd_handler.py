@@ -77,10 +77,11 @@ class UserHandlerClass(HandlerClass):
     print('\nAXYZ local handler loaded (GO TO ZERO, HOME ALL blink, tool 1, touchplate pin, file manager, pan).\n')
 
     # ------------------------------------------------------------------ setup
-    def __init__(self, halcomp, widgets, paths):
-        super().__init__(halcomp, widgets, paths)
+    def init_pins(self):
+        super().init_pins()
         # pendant macro-9 -> same as clicking the TOUCH PLATE button.
-        # Created here (not in init_pins) so it exists whenever this handler loads.
+        # Must be created here: the stock __init__ calls init_pins() before the HAL
+        # component is made ready; pins created later are rejected.
         try:
             make_touchplate_pin(self.touchplate_pin_changed)
         except Exception as e:
@@ -385,14 +386,19 @@ class UserHandlerClass(HandlerClass):
         viewer._middle_pan_patched = True
 
 
+class FallbackHandler(HandlerClass):
+    """Stock behavior, plus the HAL pin custom_postgui.hal connects to, so LinuxCNC still starts."""
+    def init_pins(self):
+        super().init_pins()
+        try:
+            make_touchplate_pin()
+        except Exception as e:
+            print("AXYZ handler: fallback touchplate-start pin failed: {}".format(e))
+
+
 def get_handlers(halcomp, widgets, paths):
     try:
         return [UserHandlerClass(halcomp, widgets, paths)]
     except Exception as e:
         print("AXYZ handler failed ({}); using stock handler".format(e))
-        try:
-            # keep the pin the HAL file connects to, so LinuxCNC still starts
-            make_touchplate_pin()
-        except Exception as e2:
-            print("AXYZ handler: fallback touchplate-start pin failed: {}".format(e2))
-        return [HandlerClass(halcomp, widgets, paths)]
+        return [FallbackHandler(halcomp, widgets, paths)]
