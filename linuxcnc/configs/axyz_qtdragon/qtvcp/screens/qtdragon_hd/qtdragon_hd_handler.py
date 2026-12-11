@@ -28,9 +28,15 @@ class UserHandlerClass(HandlerClass):
         super().initialized__()
         try:
             # the stock laser toggle is unused on this machine: relabel it
-            self.w.btn_laser_on.setCheckable(False)
-            self.w.btn_laser_on.setChecked(False)
-            self.w.btn_laser_on.setText("GO TO\nZERO")
+            btn = self.w.btn_laser_on
+            btn.setCheckable(False)
+            btn.setChecked(False)
+            # The stock button shows its "state strings" (LASER ON/OFF) and
+            # ignores setText(), so set both strings (this also redraws it).
+            btn.set_true_string("GO TO\nZERO")
+            btn.set_false_string("GO TO\nZERO")
+            btn.setText("GO TO\nZERO")
+            btn.setToolTip("Raise Z to machine zero, then move to work X0 Y0")
             self.w.btn_laser_on.clicked.connect(self.btn_goto_zero_clicked)
         except Exception as e:
             print("AXYZ handler: GO TO ZERO setup failed: {}".format(e))
