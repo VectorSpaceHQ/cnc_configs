@@ -56,7 +56,13 @@ net pendant-vacuum-toggled pendant_vacuum_toggle.out => or2.1.in1
 net vacuum-or-ui qtdragon.vs-custom.vacuum-pump => or2.1.in0
 
 # OR.out -> AND.in0 (so OR result is gated by machine-is-enabled in vacuum_and)
-net vacuum-or-out or2.1.out => vacuum_and.in0 
+# Third request source: the VACUUM button on the screen (replaces the old OFFSETS page button).
+# or2.1 handles custom tab + pendant; this second OR adds the button.
+newinst or2 vacuum_or_btn
+addf vacuum_or_btn servo-thread
+net vacuum-or-prev or2.1.out => vacuum_or_btn.in0
+net vacuum-btn qtdragon.vacuum-toggle => vacuum_or_btn.in1
+net vacuum-or-out vacuum_or_btn.out => vacuum_and.in0
 
 
 
