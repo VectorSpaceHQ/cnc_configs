@@ -3,7 +3,7 @@
 #   - GO TO ZERO button (relabeled laser toggle)
 #   - blinking HOME ALL after the machine is turned on
 #   - pendant macro-9 key starts the Touch Plate routine
-#   - startup DRO mode re-apply (only acts when REL is the selected mode)
+#   - DRO starts in G54 (REL) mode, re-applied once after first homing
 #   - file manager: double-click to enter folders, typed-path preview, Tab completion,
 #     jump button opens its menu on a plain click
 #   - middle mouse button pans the G-code preview
@@ -263,11 +263,13 @@ class UserHandlerClass(HandlerClass):
 
     # --------------------------------------------------- startup DRO mode
     def apply_startup_dro_mode(self):
+        # Phoenix's screen file selects G54 (REL) by default; axyz uses the stock screen
+        # file, which selects ABS. Select REL here, then use click events (not setChecked
+        # alone) because the DRO action handlers are signal-driven.
         try:
-            if self.w.actionbutton_rel.isChecked():
-                # Use click events (not setChecked) because DRO action handlers are signal-driven.
-                self.w.actionbutton_abs.click()
-                self.w.actionbutton_rel.click()
+            self.w.actionbutton_rel.setChecked(True)
+            self.w.actionbutton_abs.click()
+            self.w.actionbutton_rel.click()
         except Exception as e:
             print("AXYZ handler: startup DRO mode failed: {}".format(e))
 
