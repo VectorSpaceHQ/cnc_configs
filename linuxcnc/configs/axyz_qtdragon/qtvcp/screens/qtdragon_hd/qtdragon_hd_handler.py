@@ -8,7 +8,7 @@
 #     jump button opens its menu on a plain click
 #   - middle mouse button pans the G-code preview
 #   - unused REF LASER button relabeled UNUSED
-#   - unused OFFSETS page button is now a VACUUM pump toggle (HAL pin qtdragon.vacuum-toggle)
+#   - unused OFFSETS page button is now a VACUUM pump toggle (drives the USER tab's existing vacuum-pump pin)
 #   - tool 1 is auto-loaded when none is loaded (touch-off, pendant key, after homing);
 #     tool 0 is remapped to tool 1; the tool display shows 1 while the controller reports T0
 # Every customization is wrapped so a failure prints a message and the stock screen keeps working.
@@ -87,11 +87,6 @@ class UserHandlerClass(HandlerClass):
             make_touchplate_pin(self.touchplate_pin_changed)
         except Exception as e:
             print("AXYZ handler: touchplate-start pin failed: {}".format(e))
-        try:
-            self._vacuum_pin = QHAL.newpin("vacuum-toggle", QHAL.HAL_BIT, QHAL.HAL_OUT)
-        except Exception as e:
-            self._vacuum_pin = None
-            print("AXYZ handler: vacuum-toggle pin failed: {}".format(e))
 
     def init_preferences(self):
         super().init_preferences()
@@ -133,6 +128,8 @@ class UserHandlerClass(HandlerClass):
     def _setup_vacuum_button(self):
         # The unused OFFSETS page button becomes a vacuum pump on/off toggle.
         # Leave the page button group so it no longer switches tabs.
+        # It drives the same HAL pin as the USER tab's "Toggle Vacuum Pump"
+        # button (qtdragon.vs-custom.vacuum-pump), so no new pin is needed.
         btn = self.w.btn_offsets
         group = getattr(self.w, 'page_buttonGroup', None)
         if group is not None:
@@ -142,10 +139,42 @@ class UserHandlerClass(HandlerClass):
         btn.setText("VACUUM")
         btn.setToolTip("Toggle the vacuum pump (only runs while the machine is on)")
         btn.toggled.connect(self.btn_vacuum_toggled)
+        self._offsets_vacuum_btn = btn
+        self._vs_vacuum_sync = None
+
+    def _user_tab_vacuum_button(self):
+        """The USER tab's "Toggle Vacuum Pump" button, if the embedded tab is loaded."""
+        return self.w.btn_offsets.window().findChild(QtWidgets.QAbstractButton, "startVacuum")
 
     def btn_vacuum_toggled(self, state):
-        if self._vacuum_pin is not None:
-            self._vacuum_pin.set(bool(state))
+        # Drive the existing qtdragon.vs-custom.vacuum-pump pin that the USER
+        # tab's "Toggle Vacuum Pump" button uses, and mirror its state here.
+        # No new HAL pin and no extra OR gate are involved.
+        state = bool(state)
+        try:
+            QHAL.setp("qtdragon.vs-custom.vacuum-pump", state)
+        except Exception as e:
+            print("AXYZ handler: vacuum pin write failed: {}".format(e))
+        btn = self._user_tab_vacuum_button()
+        if btn is not None and btn.isCheckable():
+            if self._vs_vacuum_sync is not btn:
+                try:
+                    btn.toggled.connect(self._sync_offsets_vacuum)
+                except Exception:
+                    pass
+                self._vs_vacuum_sync = btn
+            if btn.isChecked() != state:
+                btn.toggle()
+
+    def _sync_offsets_vacuum(self, state):
+        btn = getattr(self, "_offsets_vacuum_btn", None)
+        if btn is None or btn.isChecked() == bool(state):
+            return
+        btn.blockSignals(True)
+        try:
+            btn.setChecked(bool(state))
+        finally:
+            btn.blockSignals(False)
 
     def _setup_filemanagers(self):
         for fm in (self.w.filemanager, self.w.filemanager_usb):
@@ -413,17 +442,13 @@ class UserHandlerClass(HandlerClass):
 
 
 class FallbackHandler(HandlerClass):
-    """Stock behavior, plus the HAL pin custom_postgui.hal connects to, so LinuxCNC still starts."""
+    """Stock behavior, plus the HAL pins custom_postgui.hal connects to, so LinuxCNC still starts."""
     def init_pins(self):
         super().init_pins()
         try:
             make_touchplate_pin()
         except Exception as e:
             print("AXYZ handler: fallback touchplate-start pin failed: {}".format(e))
-        try:
-            QHAL.newpin("vacuum-toggle", QHAL.HAL_BIT, QHAL.HAL_OUT)
-        except Exception as e:
-            print("AXYZ handler: fallback vacuum-toggle pin failed: {}".format(e))
 
 
 def get_handlers(halcomp, widgets, paths):
