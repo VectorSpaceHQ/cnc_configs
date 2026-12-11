@@ -141,6 +141,7 @@ class UserHandlerClass(HandlerClass):
         btn.toggled.connect(self.btn_vacuum_toggled)
         self._vacuum_btn = btn
         self._vs_vacuum_sync = None
+        self._start_vacuum_blink()
 
     def _user_tab_vacuum_button(self):
         """The USER tab's "Toggle Vacuum Pump" button, if the embedded tab is loaded."""
@@ -175,6 +176,59 @@ class UserHandlerClass(HandlerClass):
             btn.setChecked(bool(state))
         finally:
             btn.blockSignals(False)
+
+    # ------------------------------------------------------------ VACUUM blink
+    def _vacuum_blink_timer(self):
+        t = getattr(self, '_vac_blink_timer', None)
+        if t is None:
+            self._vac_blink_state = False
+            t = self._vac_blink_timer = QtCore.QTimer()
+            t.setInterval(500)
+            t.timeout.connect(self._toggle_vacuum_blink)
+        return t
+
+    def _start_vacuum_blink(self):
+        try:
+            if getattr(self, '_vacuum_btn', None) is None:
+                return
+            timer = self._vacuum_blink_timer()
+            if timer.isActive():
+                return
+            self._vac_blink_state = False
+            self._toggle_vacuum_blink()
+            timer.start()
+        except Exception as e:
+            print("AXYZ handler: VACUUM blink failed: {}".format(e))
+
+    def _stop_vacuum_blink(self):
+        try:
+            self._vacuum_blink_timer().stop()
+            self._vac_blink_state = False
+            btn = getattr(self, '_vacuum_btn', None)
+            if btn is not None:
+                btn.setStyleSheet('')
+        except Exception as e:
+            print("AXYZ handler: VACUUM blink stop failed: {}".format(e))
+
+    def _toggle_vacuum_blink(self):
+        try:
+            running = bool(QHAL.getvalue("vacuum_and.out"))
+        except Exception:
+            running = False
+        if not running:
+            self._vac_blink_state = False
+            btn = getattr(self, '_vacuum_btn', None)
+            if btn is not None:
+                btn.setStyleSheet('')
+            return
+        self._vac_blink_state = not self._vac_blink_state
+        btn = getattr(self, '_vacuum_btn', None)
+        if btn is None:
+            return
+        if self._vac_blink_state:
+            btn.setStyleSheet('background-color: rgb(255, 0, 0); color: black;')
+        else:
+            btn.setStyleSheet('')
 
     def _setup_filemanagers(self):
         for fm in (self.w.filemanager, self.w.filemanager_usb):
@@ -221,10 +275,12 @@ class UserHandlerClass(HandlerClass):
         super().enable_onoff(state)
         if state:
             QtCore.QTimer.singleShot(100, self.force_startup_tool_display)
+            self._start_vacuum_blink()
         if state and not self.home_all:
             self._start_home_blink()
         else:
             self._stop_home_blink()
+            self._stop_vacuum_blink()
 
     def all_homed(self, obj):
         first = getattr(self, 'first_turnon', False)
