@@ -8,6 +8,8 @@
 #     jump button opens its menu on a plain click
 #   - middle mouse button pans the G-code preview
 #   - unused REF LASER button relabeled UNUSED
+#   - tool 1 is auto-loaded when none is loaded (touch-off, pendant key, after homing);
+#     tool 0 is remapped to tool 1; the tool display shows 1 while the controller reports T0
 # Every customization is wrapped so a failure prints a message and the stock screen keeps working.
 import os
 import sys
@@ -72,7 +74,7 @@ def make_touchplate_pin(callback=None):
 
 
 class UserHandlerClass(HandlerClass):
-    print('\nAXYZ local handler loaded (GO TO ZERO, HOME ALL blink, touchplate pin, file manager, pan).\n')
+    print('\nAXYZ local handler loaded (GO TO ZERO, HOME ALL blink, tool 1, touchplate pin, file manager, pan).\n')
 
     # ------------------------------------------------------------------ setup
     def __init__(self, halcomp, widgets, paths):
@@ -84,8 +86,15 @@ class UserHandlerClass(HandlerClass):
         except Exception as e:
             print("AXYZ handler: touchplate-start pin failed: {}".format(e))
 
+    def init_preferences(self):
+        super().init_preferences()
+        # Hard-code startup tool selection (loaded by the stock all_homed after first homing
+        # when "Reload tool" is checked), instead of the saved 'Tool to load' preference.
+        self.reload_tool = 1
+
     def initialized__(self):
         super().initialized__()
+        QtCore.QTimer.singleShot(250, self.force_startup_tool_display)
         self._safe("GO TO ZERO setup", self._setup_goto_zero)
         self._safe("REF LASER relabel", self._relabel_ref_laser)
         self._safe("file manager setup", self._setup_filemanagers)
@@ -156,6 +165,8 @@ class UserHandlerClass(HandlerClass):
 
     def enable_onoff(self, state):
         super().enable_onoff(state)
+        if state:
+            QtCore.QTimer.singleShot(100, self.force_startup_tool_display)
         if state and not self.home_all:
             self._start_home_blink()
         else:
@@ -195,13 +206,59 @@ class UserHandlerClass(HandlerClass):
             self.add_status("Touchplate not enabled - macro-9 ignored", WARNING)
             return
         if STATUS.get_current_tool() == 0:
-            self.add_status("No tool loaded - load a tool before probing", WARNING)
-            return
+            self.add_status("No tool loaded - loading tool 1 (M61 Q1)")
+            ACTION.CALL_MDI_WAIT("M61 Q1")
         if not STATUS.is_all_homed():
             self.add_status("Must be homed to perform tool touchoff", WARNING)
             return
         # pendant macro-9: run the touchplate routine directly, no OK/Cancel dialog
         self.touchoff("touchplate")
+
+    # ------------------------------------------------------- tool 1 (see Phoenix)
+    def btn_touchoff_clicked(self):
+        if STATUS.get_current_tool() == 0:
+            # tool numbers don't matter for touch-off: load tool 1 instead of refusing
+            self.add_status("No tool loaded - loading tool 1 (M61 Q1)")
+            ACTION.CALL_MDI_WAIT("M61 Q1")
+        super().btn_touchoff_clicked()
+
+    def _coerce_tool_number(self, tool):
+        try:
+            tool = int(tool)
+        except (TypeError, ValueError):
+            return 1
+        return 1 if tool == 0 else tool
+
+    def btn_m61_clicked(self):
+        checked = self.w.tooloffsetview.get_checked_list()
+        if len(checked) > 1:
+            self.add_status("Select only 1 tool to load", 2)
+        elif checked:
+            selected_tool = int(checked[0])
+            load_tool = self._coerce_tool_number(selected_tool)
+            if selected_tool == 0:
+                self.add_status("Tool 0 remapped to tool 1")
+            else:
+                self.add_status("Loaded tool {}".format(load_tool))
+            ACTION.CALL_MDI("M61 Q{} G43".format(load_tool))
+        else:
+            self.add_status("No tool selected", WARNING)
+
+    def force_startup_tool_display(self):
+        try:
+            try:
+                current_tool = int(STATUS.get_current_tool())
+            except (TypeError, ValueError):
+                current_tool = 0
+            # keep the display on tool 1 whenever the controller reports T0
+            if current_tool == 0:
+                self.w.lbl_tool_in_spindle.setText("1")
+        except Exception as e:
+            print("AXYZ handler: tool display failed: {}".format(e))
+
+    def periodic_update(self):
+        self.force_startup_tool_display()
+        super().periodic_update()
 
     # --------------------------------------------------- startup DRO mode
     def apply_startup_dro_mode(self):
