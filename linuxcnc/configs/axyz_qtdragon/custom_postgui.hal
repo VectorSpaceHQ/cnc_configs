@@ -78,3 +78,8 @@ net gui_and_pdnt_zprobe halui.mdi-command-08
 
 # Load tool 1 on startup because a tool must be loaded to use touchplate
 #loadusr -W mdi "M61 Q1"
+# Pendant macro-9 (Fn + Probe-Z) -> qtdragon Touch Plate routine, same as the TOUCH PLATE button.
+# The qtdragon.touchplate-start pin is created by the local qtvcp/screens/qtdragon_hd/qtdragon_hd_handler.py;
+# if that file is removed, delete this line too or LinuxCNC will not start.
+# The bare Probe-Z key is unchanged (it still runs the z_touch subroutine).
+net pdnt.macro-9 qtdragon.touchplate-start

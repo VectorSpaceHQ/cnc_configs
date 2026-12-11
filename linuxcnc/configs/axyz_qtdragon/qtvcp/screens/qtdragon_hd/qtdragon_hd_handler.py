@@ -1,11 +1,19 @@
-# Local handler for AXYZ: subclasses the stock qtdragon_hd handler.
-# Adds a GO TO ZERO button (relabeled laser toggle) and a blinking HOME ALL button
-# after the machine is turned on (both same as the Phoenix router).
-# If anything in the customization fails, the stock handler is used unchanged.
+# Local handler for AXYZ: subclasses the stock qtdragon_hd handler (LinuxCNC 2.9.4).
+# Same improvements as the Phoenix router's handler, written as small overrides:
+#   - GO TO ZERO button (relabeled laser toggle)
+#   - blinking HOME ALL after the machine is turned on
+#   - pendant macro-9 key starts the Touch Plate routine
+#   - startup DRO mode re-apply (only acts when REL is the selected mode)
+#   - file manager: double-click to enter folders, typed-path preview, Tab completion,
+#     jump button opens its menu on a plain click
+#   - middle mouse button pans the G-code preview
+#   - unused REF LASER button relabeled UNUSED
+# Every customization is wrapped so a failure prints a message and the stock screen keeps working.
+import os
 import sys
 import importlib
-from PyQt5 import QtCore
-from qtvcp.core import Path, Status, Action
+from PyQt5 import QtCore, QtWidgets
+from qtvcp.core import Path, Status, Action, Qhal
 
 PATH = Path()
 STATUS = Status()
@@ -19,29 +27,100 @@ finally:
     sys.path.remove(PATH.SCREENDIR)
 HandlerClass = _stock.HandlerClass
 WARNING = getattr(_stock, 'WARNING', 1)
+QHAL = getattr(_stock, 'QHAL', None) or Qhal()
+
+
+class PathTabCompleter:
+    """Shell style Tab completion for a path QLineEdit.
+    Tab key presses are routed here from processed_key_event__."""
+    def __init__(self, line_edit, status_callback=None, completed_callback=None):
+        self.line_edit = line_edit
+        self.status_callback = status_callback
+        self.completed_callback = completed_callback
+        line_edit.tab_completer = self
+
+    def complete(self):
+        text = self.line_edit.text()
+        head, prefix = os.path.split(text)
+        search_dir = os.path.expandvars(os.path.expanduser(head)) if head else os.getcwd()
+        try:
+            entries = os.listdir(search_dir)
+        except OSError:
+            return
+        show_hidden = prefix.startswith('.')
+        matches = sorted(e for e in entries
+                         if e.startswith(prefix) and (show_hidden or not e.startswith('.')))
+        if not matches:
+            return
+        common = os.path.commonprefix(matches)
+        completed = os.path.join(head, common)
+        if len(matches) == 1 and os.path.isdir(os.path.join(search_dir, common)):
+            completed += os.sep
+        self.line_edit.setText(completed)
+        if self.completed_callback is not None:
+            self.completed_callback(completed)
+        if len(matches) > 1 and common == prefix and self.status_callback is not None:
+            self.status_callback('  '.join(matches))
+
+
+def make_touchplate_pin(callback=None):
+    """HAL input pin the pendant's macro-9 key is wired to (custom/postgui HAL)."""
+    pin = QHAL.newpin("touchplate-start", QHAL.HAL_BIT, QHAL.HAL_IN)
+    if callback is not None:
+        pin.value_changed.connect(callback)
+    return pin
 
 
 class UserHandlerClass(HandlerClass):
-    print('\nAXYZ local handler (GO TO ZERO, HOME ALL blink) loaded.\n')
+    print('\nAXYZ local handler loaded (GO TO ZERO, HOME ALL blink, touchplate pin, file manager, pan).\n')
+
+    # ------------------------------------------------------------------ setup
+    def __init__(self, halcomp, widgets, paths):
+        super().__init__(halcomp, widgets, paths)
+        # pendant macro-9 -> same as clicking the TOUCH PLATE button.
+        # Created here (not in init_pins) so it exists whenever this handler loads.
+        try:
+            make_touchplate_pin(self.touchplate_pin_changed)
+        except Exception as e:
+            print("AXYZ handler: touchplate-start pin failed: {}".format(e))
 
     def initialized__(self):
         super().initialized__()
-        try:
-            # the stock laser toggle is unused on this machine: relabel it
-            btn = self.w.btn_laser_on
-            btn.setCheckable(False)
-            btn.setChecked(False)
-            # The stock button shows its "state strings" (LASER ON/OFF) and
-            # ignores setText(), so set both strings (this also redraws it).
-            btn.set_true_string("GO TO\nZERO")
-            btn.set_false_string("GO TO\nZERO")
-            btn.setText("GO TO\nZERO")
-            btn.setToolTip("Raise Z to machine zero, then move to work X0 Y0")
-            self.w.btn_laser_on.clicked.connect(self.btn_goto_zero_clicked)
-        except Exception as e:
-            print("AXYZ handler: GO TO ZERO setup failed: {}".format(e))
+        self._safe("GO TO ZERO setup", self._setup_goto_zero)
+        self._safe("REF LASER relabel", self._relabel_ref_laser)
+        self._safe("file manager setup", self._setup_filemanagers)
+        self._safe("middle-mouse pan", self.configure_gcodegraphics_middle_pan)
+        QtCore.QTimer.singleShot(200, self.apply_startup_dro_mode)
 
-    # --- blink HOME ALL after the machine is turned on, until homing starts ---
+    def _safe(self, what, func, *args):
+        try:
+            func(*args)
+        except Exception as e:
+            print("AXYZ handler: {} failed: {}".format(what, e))
+
+    def _setup_goto_zero(self):
+        btn = self.w.btn_laser_on
+        btn.setCheckable(False)
+        btn.setChecked(False)
+        # The stock button shows its "state strings" (LASER ON/OFF) and
+        # ignores setText(), so set both strings (this also redraws it).
+        btn.set_true_string("GO TO\nZERO")
+        btn.set_false_string("GO TO\nZERO")
+        btn.setText("GO TO\nZERO")
+        btn.setToolTip("Raise Z to machine zero, then move to work X0 Y0")
+        btn.clicked.connect(self.btn_goto_zero_clicked)
+
+    def _relabel_ref_laser(self):
+        self.w.btn_ref_laser.setText("UNUSED")
+
+    def _setup_filemanagers(self):
+        for fm in (self.w.filemanager, self.w.filemanager_usb):
+            # require double click to enter a directory
+            self._safe("double-click selection", fm.setDoubleClickSelection, True)
+            self._safe("path entry", self.configure_filemanager_path_entry, fm)
+            self._safe("jump button", self.configure_jump_button_left_click, fm)
+
+    # -------------------------------------------- HOME ALL blink (see Phoenix)
     def _blink_timer(self):
         t = getattr(self, '_home_blink_timer', None)
         if t is None:
@@ -83,13 +162,18 @@ class UserHandlerClass(HandlerClass):
             self._stop_home_blink()
 
     def all_homed(self, obj):
+        first = getattr(self, 'first_turnon', False)
         super().all_homed(obj)
         self._stop_home_blink()
+        if first:
+            # retry once after first homing: early startup timing can race DRO updates
+            QtCore.QTimer.singleShot(200, self.apply_startup_dro_mode)
 
     def btn_home_all_clicked(self, obj):
         self._stop_home_blink()
         super().btn_home_all_clicked(obj)
 
+    # ------------------------------------------------------------ GO TO ZERO
     def btn_goto_zero_clicked(self, *args):
         if not STATUS.machine_is_on():
             self.add_status("Machine must be ON to go to zero", WARNING)
@@ -102,10 +186,156 @@ class UserHandlerClass(HandlerClass):
         ACTION.CALL_MDI_WAIT("G53 G0 Z0", 30)
         ACTION.CALL_MDI_WAIT("G0 X0 Y0", 60)
 
+    # ------------------------------------------------- pendant touch plate key
+    def touchplate_pin_changed(self, state):
+        # rising edge only; the routine needs the touchplate option enabled
+        if not state:
+            return
+        if not self.w.btn_touchplate.isEnabled():
+            self.add_status("Touchplate not enabled - macro-9 ignored", WARNING)
+            return
+        if STATUS.get_current_tool() == 0:
+            self.add_status("No tool loaded - load a tool before probing", WARNING)
+            return
+        if not STATUS.is_all_homed():
+            self.add_status("Must be homed to perform tool touchoff", WARNING)
+            return
+        # pendant macro-9: run the touchplate routine directly, no OK/Cancel dialog
+        self.touchoff("touchplate")
+
+    # --------------------------------------------------- startup DRO mode
+    def apply_startup_dro_mode(self):
+        try:
+            if self.w.actionbutton_rel.isChecked():
+                # Use click events (not setChecked) because DRO action handlers are signal-driven.
+                self.w.actionbutton_abs.click()
+                self.w.actionbutton_rel.click()
+        except Exception as e:
+            print("AXYZ handler: startup DRO mode failed: {}".format(e))
+
+    # ------------------------------------------------------------ file manager
+    def processed_key_event__(self, receiver, event, is_pressed, key, code, shift, cntrl):
+        # Tab completion in file manager path entries
+        if code == QtCore.Qt.Key_Tab:
+            completer = getattr(receiver, 'tab_completer', None)
+            if completer is not None:
+                if is_pressed:
+                    completer.complete()
+                event.accept()
+                return True
+        return super().processed_key_event__(receiver, event, is_pressed, key, code, shift, cntrl)
+
+    def configure_filemanager_path_entry(self, file_manager):
+        path_line = getattr(file_manager, 'textLine', None)
+        if path_line is None:
+            return
+        path_line.returnPressed.connect(
+            lambda fm=file_manager: self.navigate_filemanager_to_typed_path(fm)
+        )
+        # show the typed directory as soon as it is a valid path
+        path_line.textEdited.connect(
+            lambda text, fm=file_manager: self.preview_filemanager_typed_path(fm, text)
+        )
+        PathTabCompleter(path_line, self.add_status,
+            lambda text, fm=file_manager: self.preview_filemanager_typed_path(fm, text))
+
+    def preview_filemanager_typed_path(self, file_manager, text):
+        raw_path = text.strip()
+        if not raw_path:
+            return
+        typed_path = os.path.normpath(os.path.expandvars(os.path.expanduser(raw_path)))
+        if not os.path.isdir(typed_path):
+            return
+        if typed_path == os.path.normpath(file_manager.model.rootPath()):
+            return
+        # changing the view rewrites the entry with the normalized path,
+        # so restore what the user typed and the cursor position
+        path_line = file_manager.textLine
+        cursor = path_line.cursorPosition()
+        file_manager.updateDirectoryView(typed_path, quiet=True)
+        path_line.setText(text)
+        path_line.setCursorPosition(cursor)
+
+    def navigate_filemanager_to_typed_path(self, file_manager):
+        path_line = getattr(file_manager, 'textLine', None)
+        if path_line is None:
+            return
+        raw_path = path_line.text().strip()
+        if not raw_path:
+            return
+        typed_path = os.path.normpath(os.path.expandvars(os.path.expanduser(raw_path)))
+        if not os.path.isdir(typed_path):
+            self.add_status("Directory not found: {}".format(typed_path), WARNING)
+            return
+        file_manager.updateDirectoryView(typed_path)
+
+    def configure_jump_button_left_click(self, file_manager):
+        jump_button = getattr(file_manager, 'jumpButton', None)
+        jump_menu = getattr(file_manager, 'settingMenu', None)
+        if jump_button is None or jump_menu is None:
+            return
+        # Detach the toolbutton menu to prevent long-press expansion.
+        jump_button.setMenu(None)
+        jump_button.setToolTip('Jump to User directory.\nClick for Options.')
+        jump_button.clicked.connect(
+            lambda checked=False, btn=jump_button, menu=jump_menu: menu.exec_(btn.mapToGlobal(btn.rect().bottomLeft()))
+        )
+
+    # ------------------------------------------------ middle-mouse pan (G-code view)
+    def configure_gcodegraphics_middle_pan(self):
+        viewer = self.w.gcodegraphics
+        if getattr(viewer, '_middle_pan_patched', False):
+            return
+
+        original_press = viewer.mousePressEvent
+        original_move = viewer.mouseMoveEvent
+        original_release = viewer.mouseReleaseEvent
+
+        def middle_pan_press(event):
+            buttons = event.buttons()
+            if buttons & QtCore.Qt.MiddleButton:
+                viewer._mousemoved = False
+                viewer.recordMouse(event.pos().x(), event.pos().y())
+                event.accept()
+                return
+            original_press(event)
+
+        def middle_pan_move(event):
+            buttons = event.buttons()
+            if buttons & QtCore.Qt.LeftButton and buttons & QtCore.Qt.MiddleButton:
+                viewer._mousemoved = True
+                if not viewer.cancel_rotate:
+                    viewer.set_prime(event.pos().x(), event.pos().y())
+                    viewer.rotateOrTranslate(event.pos().x(), event.pos().y())
+                event.accept()
+                return
+            if buttons & QtCore.Qt.MiddleButton:
+                viewer._mousemoved = True
+                viewer.translateOrRotate(event.pos().x(), event.pos().y())
+                event.accept()
+                return
+            original_move(event)
+
+        def middle_pan_release(event):
+            if event.button() & QtCore.Qt.MiddleButton:
+                event.accept()
+                return
+            original_release(event)
+
+        viewer.mousePressEvent = middle_pan_press
+        viewer.mouseMoveEvent = middle_pan_move
+        viewer.mouseReleaseEvent = middle_pan_release
+        viewer._middle_pan_patched = True
+
 
 def get_handlers(halcomp, widgets, paths):
     try:
         return [UserHandlerClass(halcomp, widgets, paths)]
     except Exception as e:
         print("AXYZ handler failed ({}); using stock handler".format(e))
+        try:
+            # keep the pin the HAL file connects to, so LinuxCNC still starts
+            make_touchplate_pin()
+        except Exception as e2:
+            print("AXYZ handler: fallback touchplate-start pin failed: {}".format(e2))
         return [HandlerClass(halcomp, widgets, paths)]
