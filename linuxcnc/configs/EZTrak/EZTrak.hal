@@ -152,6 +152,19 @@ net y-pos-limit     =>  joint.1.neg-lim-sw-in
 #*******************
 #  AXIS Z JOINT 2
 #*******************
+# Z drive: Stepperonline A6-RS750H2A1-M17 servo (no brake) in pulse/direction
+# position mode, replacing the old Z stepper (migrated 2026-12-14).
+#  - Step/dir: stepgen.00 -> 7i85S TB2. As wired: pulse+ = TB2-12, pulse- = TB2-11,
+#    sign+ = TB2-14, sign- = TB2-13. In the 7I85S manual TB2-11/13 are the true
+#    TX0/TX1 outputs and TB2-12/14 are the complements, so both pairs are reversed.
+#    Direction is UNVERIFIED: check at low speed before any motion.
+#  - Enable: z-enable -> 7i77 output-00 -> drive S-ON (DI5). High = enabled.
+#  - Fault: drive DO4 (ALM) -> 7i77 input-03. Needs DO4 logic = NO (C04.37 = 0,
+#    the default), which pulls input-03 low on fault; input-03-not then reads true.
+#    Confirm with a meter.
+#  - Scale: 2000 pulses/rev set on the drive (C03.04 = 2000, C03.02 = 131072 for the
+#    17-bit encoder). 10:1 gearbox x 5 TPI screw = 50 motor revs/inch, so
+#    STEP_SCALE = 2000 x 50 = 100000 steps/inch (was 45150 with the old stepper).
 
 setp   pid.z.Pgain     [JOINT_2]P
 setp   pid.z.Igain     [JOINT_2]I
