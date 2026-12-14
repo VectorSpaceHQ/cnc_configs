@@ -12,6 +12,19 @@ net spindle-reverse spindle.0.reverse => spindle-vfd.spindle-reverse
 net spindle-speed-cmd  spindle.0.speed-out-abs => spindle-vfd.speed-command
 net spindle-on spindle.0.on => spindle-vfd.spindle-on
 
-net spindle-at-speed spindle.0.at-speed => spindle-vfd.spindle-at-speed 
+# --- at-speed gate -------------------------------------------------------
+# Motion waits for spindle.0.at-speed after M3. The VFD driver only reports
+# at-speed while the spindle is on with a non-zero command, so S0 or 0% override
+# made M3 wait forever. Give motion "VFD at speed OR spindle not commanded on".
+# The VFD's own at-speed stays on signal spindle-at-speed (the panel LED).
+loadrt not count=1
+loadrt or2 count=1
+addf not.0 servo-thread
+addf or2.0 servo-thread
+unlinkp spindle.0.at-speed
+net spindle-on spindle-vfd.spindle-on => not.0.in
+net spindle-off not.0.out => or2.0.in1
+net spindle-at-speed spindle-vfd.spindle-at-speed => or2.0.in0
+net spindle-at-speed-gated or2.0.out => spindle.0.at-speed
 
 
