@@ -1,0 +1,9 @@
+# QtDragon HD post-GUI HAL for EZTrak.
+# The AXIS config's pyvcp panel (spindle-at-speed / modbus LEDs, cycle timer) has no
+# QtDragon widget; QtDragon shows the program run time itself.
+# VFD output current -> spindle current readout on the QtDragon spindle panel (read-only).
+# spindle-volts is left unconnected on purpose: QtDragon multiplies volts x amps x 0.9 to
+# show "power", which is not meaningful for this VFD, so power reads 0.
+net spindle-amps spindle-vfd.OutA => qtdragon.spindle-amps
+# VFD Modbus status -> QtDragon spindle modbus connection indicator (TRUE = ok)
+net spindle-modbus-ok spindle-vfd.hycomm-ok => qtdragon.spindle-modbus-connection

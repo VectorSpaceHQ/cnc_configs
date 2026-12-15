@@ -1,0 +1,5 @@
+# These files are loaded post GUI, in the order they appear
+# QtDragon variant: custom_postgui.hal is not used because it nets pyvcp pins
+# (custompanel.xml) and pyvcp is not loaded by QtDragon.
+
+source custom_postgui_qtdragon.hal
