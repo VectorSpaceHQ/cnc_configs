@@ -1,6 +1,6 @@
 [DIALOG_GEOMETRY]
 AboutDialog-geometry = half
-LncMessage-geometry = 910 541 280 118
+LncMessage-geometry = 910 541 286 120
 ToolChangeDialog-geometry = default
 
 [DIALOG_OPTIONS]
